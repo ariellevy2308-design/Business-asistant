@@ -1,0 +1,17 @@
+{
+  "name": "business-assistant",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Private, local-only business assistant. Reads your data, never acts without approval. Only your own local AI is the brain.",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env server/index.js",
+    "dev": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env --watch server/index.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

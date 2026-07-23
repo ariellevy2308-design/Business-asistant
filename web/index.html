@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <title>Assistant</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="layout">
+
+    <!-- ============ SIDEBAR ============ -->
+    <aside id="sidebar" class="sidebar">
+      <div class="side-scroll">
+        <button class="new-btn" id="btn-new">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          New chat</button>
+        <nav class="nav">
+          <button class="nav-item" data-view="chat">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-12.8 7.2L3 20l1.3-4.1A8.4 8.4 0 1 1 21 11.5Z"/></svg>
+            Chat</button>
+          <button class="nav-item" data-view="reports">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="20" x2="6" y2="13"/><line x1="12" y1="20" x2="12" y2="5"/><line x1="18" y1="20" x2="18" y2="10"/><line x1="3" y1="20" x2="21" y2="20"/></svg>
+            Money &amp; reports</button>
+          <button class="nav-item" data-view="emails">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+            Emails</button>
+          <button class="nav-item" data-view="projects">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h5l2 2h11v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
+            Projects</button>
+          <button class="nav-item" data-view="priorities">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"/><path d="M5 4h11l-1.6 3.2L16 11H5"/></svg>
+            Priorities</button>
+          <button class="nav-item" data-view="sources">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+            Data sources</button>
+        </nav>
+        <p class="nav-label">Pinned</p>
+        <button class="nav-item" data-view="reports">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2"/><rect x="3" y="7" width="18" height="12" rx="2"/><path d="M21 11h-4a1.5 1.5 0 0 0 0 3h4"/></svg>
+          Money</button>
+        <p class="nav-label">Recents</p>
+        <div id="recents" class="recents"></div>
+      </div>
+      <div class="side-foot">
+        <div class="me"><span class="avatar">A</span>
+          <div class="me-info"><span class="me-name">Ariel</span><span class="me-sub">Local · private</span></div></div>
+      </div>
+    </aside>
+    <div id="scrim" class="scrim"></div>
+
+    <!-- ============ MAIN ============ -->
+    <main class="main">
+      <header class="topbar">
+        <button class="hamburger" id="btn-menu" aria-label="Menu">☰</button>
+        <span class="top-brand" id="view-title">Assistant</span>
+      </header>
+
+      <!-- ---------- CHAT VIEW ---------- -->
+      <section id="view-chat" class="view">
+        <div id="attention" class="attention"></div>
+        <section id="conversation" class="conversation hidden"></section>
+        <section id="welcome" class="welcome">
+          <div class="welcome-inner">
+            <h1 class="greet">What are we working on, <span class="nm">Ariel</span>?</h1>
+            <div id="composer-home"></div>
+            <div class="quick">
+              <button class="q" data-act="money">Today's money</button>
+              <button class="q" data-act="rate">What to answer first</button>
+              <button class="q" data-act="views">Why views low</button>
+              <button class="q" data-act="email">Check an email</button>
+            </div>
+          </div>
+        </section>
+        <div id="composer-dock"></div>
+      </section>
+
+      <!-- ---------- REPORTS VIEW ---------- -->
+      <section id="view-reports" class="view hidden">
+        <div class="page">
+          <div class="page-head">
+            <div>
+              <h2>Money &amp; reports</h2>
+              <p class="page-sub">Your money graphs update live. Generate a report whenever you want.</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn ghost" id="add-income">＋ Log income</button>
+              <button class="btn solid" id="gen-now">Generate report now</button>
+            </div>
+          </div>
+
+          <div class="kpis">
+            <div class="kpi"><span class="k-label">Today</span><span class="k-val" id="kpi-day">₪0</span></div>
+            <div class="kpi"><span class="k-label">This week</span><span class="k-val" id="kpi-week">₪0</span></div>
+            <div class="kpi"><span class="k-label">This month</span><span class="k-val" id="kpi-month">₪0</span></div>
+          </div>
+
+          <div id="rep-summary" class="rep-summary hidden"></div>
+          <p id="rep-empty" class="rep-empty hidden">No income logged yet. Click <b>Log income</b> to see your real graphs — or link your accounts later and they'll fill in automatically.</p>
+
+          <div class="charts">
+            <div class="chart-card"><h3>Per day · last 14 days</h3><div class="cwrap"><canvas id="c-daily"></canvas></div></div>
+            <div class="chart-card"><h3>Per week · last 8 weeks</h3><div class="cwrap"><canvas id="c-weekly"></canvas></div></div>
+            <div class="chart-card"><h3>Per month · last 6 months</h3><div class="cwrap"><canvas id="c-monthly"></canvas></div></div>
+            <div class="chart-card"><h3>Customer ratings</h3><div class="cwrap"><canvas id="c-radar"></canvas></div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------- EMAILS VIEW ---------- -->
+      <section id="view-emails" class="view hidden">
+        <div class="page">
+          <div class="page-head">
+            <div><h2>Emails</h2><p class="page-sub">I read them and suggest replies — you decide, nothing sends on its own.</p></div>
+            <div class="page-actions"><button class="btn solid" id="check-email">＋ Check an email</button></div>
+          </div>
+          <div id="emails-list" class="stack"></div>
+        </div>
+      </section>
+
+      <!-- ---------- PROJECTS VIEW ---------- -->
+      <section id="view-projects" class="view hidden">
+        <div class="page">
+          <div class="page-head">
+            <div><h2>Projects</h2><p class="page-sub">Everything you've built. I track them and find where the money is.</p></div>
+            <div class="page-actions">
+              <button class="btn ghost" id="edit-profile">About me</button>
+              <button class="btn solid" id="add-project">Add project</button>
+            </div>
+          </div>
+
+          <div id="profile-editor" class="editor hidden">
+            <label class="editor-label">Tell me about yourself and your past projects</label>
+            <textarea id="profile-text" rows="6" placeholder="Who you are, your skills, what you've built before, what made money, what you're aiming for…"></textarea>
+            <div class="editor-actions">
+              <button class="btn ghost" id="profile-cancel">Cancel</button>
+              <button class="btn solid" id="profile-save">Save</button>
+            </div>
+          </div>
+          <div id="profile-card" class="rep-summary hidden"></div>
+
+          <div id="projects-list" class="stack"></div>
+
+          <div class="page-actions" style="margin-top:18px">
+            <button class="btn solid" id="analyze-projects">Analyze my projects</button>
+          </div>
+          <div id="projects-analysis" class="rep-summary hidden" style="margin-top:14px"></div>
+        </div>
+      </section>
+
+      <!-- ---------- PRIORITIES VIEW ---------- -->
+      <section id="view-priorities" class="view hidden">
+        <div class="page">
+          <div class="page-head"><div><h2>Priorities</h2><p class="page-sub">Your emails and problems, ranked by importance — answer the top ones first.</p></div></div>
+          <div id="priorities-list" class="stack"></div>
+        </div>
+      </section>
+
+      <!-- ---------- SOURCES VIEW ---------- -->
+      <section id="view-sources" class="view hidden">
+        <div class="page">
+          <div class="page-head"><div><h2>Data sources</h2><p class="page-sub">Read-only. Nothing leaves your PC.</p></div></div>
+
+          <!-- YouTube -->
+          <div class="card src-card">
+            <div class="src-head"><span class="src-title">YouTube</span><span id="yt-badge" class="badge off">not linked</span></div>
+            <p class="src-note">Paste your channel URL — I'll remember your channel. I only analyze it when you click Analyze.</p>
+            <div class="src-row">
+              <input id="yt-url" class="src-input" placeholder="https://youtube.com/@yourchannel" />
+              <button class="btn ghost" id="yt-save">Save</button>
+              <button class="btn solid" id="yt-analyze">Analyze</button>
+            </div>
+            <div id="yt-analysis" class="rep-summary hidden" style="margin-top:12px"></div>
+          </div>
+
+          <!-- Email -->
+          <div class="card src-card">
+            <div class="src-head"><span class="src-title">Email</span><span class="badge off">not linked</span></div>
+            <p class="src-note">Read-only email — not used yet. Connects later.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <template id="composer-tpl">
+    <form class="composer" autocomplete="off">
+      <div class="attach-row hidden" data-attach></div>
+      <div class="composer-box">
+        <textarea data-input rows="1" placeholder="How can I help you today?"></textarea>
+        <div class="composer-bar">
+          <button type="button" class="cbtn attach" data-pick aria-label="Attach photo">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <span class="mode">Chat</span><span class="spacer"></span>
+          <div class="model-select" data-modelselect>
+            <button type="button" class="model-btn" data-modelbtn>
+              <span data-modellabel>model</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="model-menu hidden" data-modelmenu></div>
+          </div>
+          <button type="submit" class="cbtn send" data-send aria-label="Send">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V6"/><path d="m6 12 6-6 6 6"/></svg>
+          </button>
+        </div>
+      </div>
+      <input type="file" accept="image/*" multiple hidden data-file />
+    </form>
+  </template>
+
+  <script src="/vendor/chart.umd.min.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

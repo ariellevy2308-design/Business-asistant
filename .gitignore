@@ -1,0 +1,11 @@
+# Secrets & local data — NEVER commit these
+.env
+data/
+node_modules/
+*.log
+run.log
+server.log
+
+# OS junk
+Thumbs.db
+.DS_Store

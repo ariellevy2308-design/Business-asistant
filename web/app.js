@@ -1,8 +1,21 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
-const api = (url, opts) => fetch(url, { credentials: 'same-origin', ...opts });
-const ils = (n) => new Intl.NumberFormat('he-IL', { style: 'currency', currency: 'ILS', maximumFractionDigits: 0 }).format(n || 0);
+
+// Every API call goes through here. If the device gate refuses us (server sets
+// locked:true), we stop pretending the app works and show the lock screen.
+let locked = false;
+const api = async (url, opts) => {
+  const res = await fetch(url, { credentials: 'same-origin', ...opts });
+  if ((res.status === 403 || res.status === 429) && !locked) {
+    try {
+      const j = await res.clone().json();
+      if (j?.locked) showPairing(j);
+    } catch { /* not a gate response */ }
+  }
+  return res;
+};
+const usd = (n) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(n || 0);
 
 // composer (one instance, moved between home & dock)
 const composer = $('composer-tpl').content.firstElementChild.cloneNode(true);
@@ -14,9 +27,10 @@ const cAttach = composer.querySelector('[data-attach]');
 
 let attachments = [];
 let hasConversation = false;
+let currentConv = null;   // id of the open chat thread (null = brand-new chat)
 const charts = {};
 
-const VIEW_TITLES = { chat: 'Assistant', reports: 'Money & reports', emails: 'Emails', priorities: 'Priorities', projects: 'Projects', sources: 'Data sources' };
+const VIEW_TITLES = { chat: 'Assistant', reports: 'Money & reports', emails: 'Emails', projects: 'Projects', sources: 'Data sources', security: 'Security' };
 const impLevel = (n) => (n >= 8 ? 'high' : n >= 5 ? 'med' : 'low');
 const impBadge = (n) => (n ? `<span class="imp imp-${impLevel(n)}">${n}/10</span>` : '');
 
@@ -27,6 +41,7 @@ async function boot() {
     const pw = prompt('Enter your PIN:');
     if (pw) await api('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw }) });
   }
+  if (s.devices?.pending) updatePendingDot(s.devices.pending);
   setupCharts();
   wire();
   placeComposer('home');
@@ -91,12 +106,106 @@ function showView(name) {
   document.querySelectorAll('.view').forEach((v) => v.classList.add('hidden'));
   $(`view-${name}`).classList.remove('hidden');
   $('view-title').textContent = VIEW_TITLES[name] || 'Assistant';
+  $('btn-clear').classList.toggle('hidden', name !== 'chat');
   if (name === 'reports') loadReports();
   if (name === 'emails') loadEmails();
-  if (name === 'priorities') loadPriorities();
   if (name === 'sources') loadSources();
   if (name === 'projects') loadProjects();
+  if (name === 'security') loadDevices();
   closeSidebar();
+}
+
+// ---------------- device lock ----------------
+// Shown when this device has not been approved. Once you approve it on the PC,
+// the poll below notices and the page reloads itself.
+function showPairing(info) {
+  if (locked) return;
+  locked = true;
+  const box = $('pairing');
+  if (!box) return;
+  if (info.revoked) {
+    $('pairing-title').textContent = 'This device was removed';
+    $('pairing-msg').textContent = 'Its access was cancelled from your PC. Approve it again in Security to use it.';
+  } else if (!info.pairing) {
+    $('pairing-title').textContent = 'Blocked';
+    $('pairing-msg').textContent = info.error || 'This device is not allowed to open the assistant.';
+  }
+  if (info.code) $('pairing-code').textContent = info.code;
+  box.classList.remove('hidden');
+  setInterval(async () => {
+    try {
+      const r = await fetch('/api/status', { credentials: 'same-origin' });
+      if (r.ok) location.reload();
+    } catch { /* still locked */ }
+  }, 3000);
+}
+
+// ---------------- security / devices ----------------
+const ago = (ts) => {
+  if (!ts) return 'never';
+  const m = Math.floor((Date.now() - ts) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `${h} h ago` : `${Math.floor(h / 24)} d ago`;
+};
+
+async function loadDevices() {
+  const box = $('devices-list');
+  const res = await api('/api/devices');
+  if (!res.ok) {
+    box.innerHTML = '<div class="empty">Devices can only be managed from your PC.</div>';
+    return;
+  }
+  const devices = await res.json();
+  box.innerHTML = '';
+  if (!devices.length) {
+    box.innerHTML = '<div class="empty">No other devices yet. Only this PC can open the assistant.</div>';
+    updatePendingDot(0);
+    return;
+  }
+  for (const d of devices) {
+    const pending = d.status === 'pending';
+    const card = document.createElement('div');
+    card.className = 'card device' + (pending ? ' waiting' : '');
+    const badge = pending
+      ? '<span class="badge warn">waiting for you</span>'
+      : d.status === 'trusted' ? '<span class="badge ok">trusted</span>' : '<span class="badge off">removed</span>';
+    card.innerHTML = `
+      <div class="dev-head"><span class="dev-name">${d.name || d.kind || 'Device'}</span>${badge}</div>
+      <div class="dev-meta">${d.kind || 'unknown'} · ${d.ip || '?'} · last seen ${ago(d.last_seen)}</div>
+      ${pending ? `<div class="dev-code">Code on that device: <b>${d.pair_code}</b></div>` : ''}
+      <div class="dev-actions">
+        ${pending ? `<button class="btn solid" data-approve="${d.id}">Approve</button>` : ''}
+        ${d.status === 'trusted' ? `<button class="btn ghost" data-rename="${d.id}">Rename</button>` : ''}
+        ${d.status !== 'revoked' ? `<button class="btn ghost danger" data-revoke="${d.id}">Remove</button>` : `<button class="btn ghost" data-forget="${d.id}">Delete</button>`}
+      </div>`;
+    box.appendChild(card);
+  }
+  box.querySelectorAll('[data-approve]').forEach((b) => b.addEventListener('click', () => devAction(b.dataset.approve, 'approve')));
+  box.querySelectorAll('[data-revoke]').forEach((b) => b.addEventListener('click', () => {
+    if (confirm('Remove this device? It will lose access immediately.')) devAction(b.dataset.revoke, 'revoke');
+  }));
+  box.querySelectorAll('[data-forget]').forEach((b) => b.addEventListener('click', () => devAction(b.dataset.forget, 'forget')));
+  box.querySelectorAll('[data-rename]').forEach((b) => b.addEventListener('click', async () => {
+    const name = prompt('Name this device (e.g. "My iPhone"):');
+    if (name) await devAction(b.dataset.rename, 'rename', { name });
+  }));
+  updatePendingDot(devices.filter((d) => d.status === 'pending').length);
+}
+
+async function devAction(id, action, body) {
+  await api(`/api/devices/${id}/${action}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+  });
+  loadDevices();
+}
+
+function updatePendingDot(n) {
+  const dot = $('dev-pending-dot');
+  if (dot) dot.classList.toggle('hidden', !n);
 }
 
 // ---------------- composer placement ----------------
@@ -129,19 +238,76 @@ function addMsg(role, text, opts = {}) {
   el.appendChild(body); conv.appendChild(el); conv.scrollTop = conv.scrollHeight;
   return body;
 }
+// Open the most recent thread on startup (if there is one).
 async function loadMessages() {
-  const rows = await api('/api/messages').then((r) => r.json()).catch(() => []);
-  $('conversation').innerHTML = '';
-  if (rows.length) { enterConversation(); for (const m of rows) addMsg(m.role === 'assistant' ? 'assistant' : 'user', m.content); }
-  else resetToWelcome();
-  renderRecents(rows);
+  const convs = await api('/api/conversations').then((r) => r.json()).catch(() => []);
+  renderRecents(convs);
+  if (convs.length) await openConversation(convs[0].id);
+  else { currentConv = null; resetToWelcome(); }
 }
-function renderRecents(rows) {
+
+// Load and show one chat thread.
+async function openConversation(id) {
+  currentConv = Number(id);
+  const rows = await api(`/api/messages?conversation=${currentConv}`).then((r) => r.json()).catch(() => []);
+  $('conversation').innerHTML = '';
+  hasConversation = false;
+  if (rows.length) {
+    enterConversation();
+    for (const m of rows) addMsg(m.role === 'assistant' ? 'assistant' : 'user', m.content);
+  } else resetToWelcome();
+  showView('chat');
+  markActiveRecent();
+}
+function markActiveRecent() {
+  document.querySelectorAll('#recents .r').forEach((el) =>
+    el.classList.toggle('active', Number(el.dataset.id) === currentConv));
+}
+// List every chat thread — click to open, × to delete.
+function renderRecents(convs) {
   const box = $('recents');
-  const first = rows.find((m) => m.role === 'user');
-  if (!first) { box.innerHTML = '<div class="empty">No recent chats</div>'; return; }
-  const title = first.content.slice(0, 30) + (first.content.length > 30 ? '…' : '');
-  box.innerHTML = `<div class="r"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-12.8 7.2L3 20l1.3-4.1A8.4 8.4 0 1 1 21 11.5Z"/></svg> ${title}</div>`;
+  if (!convs.length) { box.innerHTML = '<div class="empty">No recent chats</div>'; return; }
+  box.innerHTML = '';
+  for (const c of convs) {
+    const el = document.createElement('div');
+    el.className = 'r';
+    el.dataset.id = c.id;
+    el.innerHTML = `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-12.8 7.2L3 20l1.3-4.1A8.4 8.4 0 1 1 21 11.5Z"/></svg>
+      <span class="r-title">${esc(c.title)}</span><button class="x" title="Delete this chat">×</button>`;
+    el.addEventListener('click', () => { openConversation(c.id); closeSidebar(); });
+    el.querySelector('.x').addEventListener('click', (e) => { e.stopPropagation(); deleteChat(c.id); });
+    box.appendChild(el);
+  }
+  markActiveRecent();
+}
+
+async function refreshRecents() {
+  const convs = await api('/api/conversations').then((r) => r.json()).catch(() => []);
+  renderRecents(convs);
+}
+
+// Start a NEW chat — the old one stays in Recents.
+function newChat() {
+  currentConv = null;
+  clearAttachments();
+  resetToWelcome();
+  showView('chat');
+  markActiveRecent();
+}
+
+// Delete one chat thread for good.
+async function deleteChat(id) {
+  await api(`/api/conversations/${id}/delete`, { method: 'POST' });
+  if (Number(id) === currentConv) { currentConv = null; resetToWelcome(); }
+  await refreshRecents();
+  showToast('Chat deleted.');
+}
+
+// "Clear chat" button — deletes the thread you're looking at.
+async function clearChat() {
+  if (!currentConv) { resetToWelcome(); return; }
+  if (!confirm('Delete this chat? The conversation will be erased.')) return;
+  await deleteChat(currentConv);
 }
 async function sendMessage(text) {
   const imgs = attachments.slice();
@@ -152,7 +318,9 @@ async function sendMessage(text) {
   const bubble = addMsg('assistant', '…', { cls: 'thinking' });
   cSend.disabled = true;
   try {
-    const res = await api('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: text, images: imgs, model: chatModel }) });
+    const res = await api('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: text, images: imgs, model: chatModel, conversation: currentConv }) });
+    const newId = res.headers.get('X-Conversation-Id');
+    if (newId) currentConv = Number(newId);   // remember which thread this is
     if (!res.ok) { bubble.textContent = '[error]'; bubble.parentElement.classList.remove('thinking'); return; }
     const reader = res.body.getReader(); const dec = new TextDecoder(); let full = '';
     bubble.parentElement.classList.remove('thinking'); bubble.textContent = '';
@@ -161,7 +329,7 @@ async function sendMessage(text) {
       bubble.textContent = full.replace(/<<ACTION:[^>]*>>/g, '').trim();
       $('conversation').scrollTop = $('conversation').scrollHeight; }
   } catch (e) { bubble.textContent = `[connection error: ${e.message}]`; bubble.parentElement.classList.remove('thinking'); }
-  finally { cSend.disabled = false; loadApprovals(); }
+  finally { cSend.disabled = false; loadApprovals(); refreshRecents(); }
 }
 
 // ---------------- photos ----------------
@@ -227,7 +395,7 @@ function setupCharts() {
 const CORAL = '#d97757', CORAL_FILL = 'rgba(217,119,87,0.18)';
 function baseOpts(extra = {}) {
   return { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } },
-    scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { callback: (v) => '₪' + v }, grid: { color: 'rgba(237,234,227,0.06)' } } }, ...extra };
+    scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { callback: (v) => '$' + v }, grid: { color: 'rgba(237,234,227,0.06)' } } }, ...extra };
 }
 function drawLine(id, data) {
   if (charts[id]) charts[id].destroy();
@@ -253,9 +421,9 @@ function drawCustomers(id, custs) {
 async function loadReports() {
   const d = await api('/api/reports').then((r) => r.json()).catch(() => null);
   if (!d) return;
-  $('kpi-day').textContent = ils(d.totals.day);
-  $('kpi-week').textContent = ils(d.totals.week);
-  $('kpi-month').textContent = ils(d.totals.month);
+  $('kpi-day').textContent = usd(d.totals.day);
+  $('kpi-week').textContent = usd(d.totals.week);
+  $('kpi-month').textContent = usd(d.totals.month);
   const sum = $('rep-summary'), empty = $('rep-empty');
   if (d.latestSummary && d.latestSummary.summary) { sum.textContent = `Report · ${d.latestSummary.day}\n\n${d.latestSummary.summary}`; sum.classList.remove('hidden'); }
   else sum.classList.add('hidden');
@@ -263,13 +431,33 @@ async function loadReports() {
   drawLine('c-daily', d.daily);
   drawBar('c-weekly', d.weekly);
   drawBar('c-monthly', d.monthly);
-  drawCustomers('c-radar', d.customers);
 }
 async function addIncome() {
-  const amount = prompt('How much did you make? (₪)', ''); if (amount === null || amount.trim() === '') return;
+  const amount = prompt('How much did you make? ($)', ''); if (amount === null || amount.trim() === '') return;
   const source = prompt('From what? (e.g. iPhone resale, web gig, YouTube)', '') || '';
   await api('/api/revenue', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: parseFloat(amount), source }) });
   loadReports();
+}
+async function toggleConnectPay() {
+  const box = $('pay-connect');
+  if (!box.classList.contains('hidden')) { box.classList.add('hidden'); return; }
+  const hook = await api('/api/payment-hook').then((r) => r.json()).catch(() => null);
+  if (!hook) { box.textContent = 'Could not load connection info.'; box.classList.remove('hidden'); return; }
+  const snippet =
+`fetch("${hook.url}", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ token: "${hook.token}", app: "YourApp", amount: 9.99, email: "buyer@x.com" })
+});`;
+  window.__paySnippet = snippet;
+  box.innerHTML = `<div style="margin-bottom:8px">Add this one call to each app's payment-success code — then every payment shows up here automatically (amounts in USD):</div>
+    <pre class="hook-snippet">${esc(snippet)}</pre>
+    <button class="btn ghost" id="pay-copy">Copy</button>`;
+  box.classList.remove('hidden');
+  $('pay-copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(window.__paySnippet); showToast('Copied — paste into your app.'); }
+    catch { showToast('Copy failed — select it manually.'); }
+  });
 }
 async function genNow() {
   const btn = $('gen-now'); btn.disabled = true; btn.textContent = 'Generating…';
@@ -304,19 +492,9 @@ async function checkEmail() {
   await api('/api/email/triage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sender, subject, body }) });
   loadEmails();
 }
-// ---------------- projects + about-me ----------------
-let profileText = '';
+// ---------------- projects ----------------
 async function loadProjects() {
-  const [projects, prof] = await Promise.all([
-    api('/api/projects').then((r) => r.json()).catch(() => []),
-    api('/api/profile').then((r) => r.json()).catch(() => ({ profile: '' })),
-  ]);
-  profileText = prof.profile || '';
-
-  const card = $('profile-card');
-  if (profileText) { card.textContent = `About you\n\n${profileText}`; card.classList.remove('hidden'); }
-  else card.classList.add('hidden');
-
+  const projects = await api('/api/projects').then((r) => r.json()).catch(() => []);
   const box = $('projects-list'); box.innerHTML = '';
   if (!projects.length) { box.innerHTML = '<div class="empty">No projects yet. Click “Add project” to link something you built.</div>'; return; }
   for (const p of projects) {
@@ -325,63 +503,133 @@ async function loadProjects() {
       `<button class="p-del" title="Remove">×</button>
        <div class="p-top"><span class="p-name">${esc(p.name)}</span>
          <span class="p-status">${esc(p.status || 'active')}</span>
-         <span class="p-rev">${p.revenue ? ils(p.revenue) : '—'}</span></div>
-       ${p.description ? `<div class="p-desc">${esc(p.description)}</div>` : ''}
-       ${p.url ? `<div class="p-url">${esc(p.url)}</div>` : ''}`;
+         <span class="p-rev">${p.revenue ? usd(p.revenue) : '—'}</span></div>
+       ${p.folder ? `<div class="p-url">${esc(p.folder)}</div>` : ''}
+       ${p.domain ? `<div class="p-url">${esc(p.domain)}</div>` : ''}
+       <div class="p-actions">
+         <button class="btn ghost p-needs-btn">Code</button>
+         <button class="btn ghost p-stats-btn">See money</button>
+         <button class="btn ghost p-money-btn">Add money</button>
+         <button class="btn ghost p-chat-btn">Chat</button>
+       </div>
+       <div class="p-stats hidden"></div><div class="p-needs hidden"></div>`;
     el.querySelector('.p-del').addEventListener('click', async () => {
       await api(`/api/projects/${p.id}/delete`, { method: 'POST' });
       loadProjects();
     });
+    el.querySelector('.p-stats-btn').addEventListener('click', (e) => showStats(p.id, el.querySelector('.p-stats'), e.currentTarget));
+    el.querySelector('.p-needs-btn').addEventListener('click', (e) => showNeeds(p.id, el.querySelector('.p-needs'), e.currentTarget));
+    el.querySelector('.p-chat-btn').addEventListener('click', () => chatAboutProject(p));
+    el.querySelector('.p-money-btn').addEventListener('click', (e) =>
+      addProjectMoney(p, el.querySelector('.p-stats'), el.querySelector('.p-stats-btn')));
     box.appendChild(el);
   }
+}
+async function showNeeds(id, box, btn) {
+  box.classList.remove('hidden');
+  box.textContent = 'Checking what this project needs… (analyzing on the CPU)';
+  btn.disabled = true;
+  try {
+    const { needs, error } = await api(`/api/projects/${id}/needs`).then((r) => r.json());
+    box.textContent = error ? error : (needs || 'Nothing obvious missing.');
+  } catch (e) { box.textContent = `[error: ${e.message}]`; }
+  finally { btn.disabled = false; }
+}
+async function showCommits(id, box) {
+  box.classList.remove('hidden');
+  box.textContent = 'Loading recent code changes…';
+  try {
+    const { commits, error } = await api(`/api/projects/${id}/commits`).then((r) => r.json());
+    if (error) { box.textContent = error; return; }
+    if (!commits.length) { box.textContent = 'No commits found.'; return; }
+    box.innerHTML = commits.map((c) => {
+      const d = c.date ? new Date(c.date).toLocaleDateString() : '';
+      return `<div class="commit"><span class="c-sha">${esc(c.sha)}</span> ${esc(c.message)} <span class="c-meta">${esc(c.author)} · ${d}</span></div>`;
+    }).join('');
+  } catch (e) { box.textContent = `[error: ${e.message}]`; }
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
-async function addProjectFlow() {
-  const name = prompt('Project name:'); if (!name) return;
-  const description = prompt('What is it? (short description)') || '';
-  const url = prompt('Link (optional):') || '';
-  const revenue = prompt('How much has it made? (₪, 0 if none)', '0') || '0';
-  const status = prompt('Status: active / paused / done / idea', 'active') || 'active';
+function openProjectForm() {
+  $('project-form').classList.remove('hidden');
+  $('np-name').value = ''; $('np-github').value = ''; $('np-desc').value = '';
+  $('np-name').focus();
+}
+async function saveProject() {
+  const name = $('np-name').value.trim();
+  if (!name) { showToast('Give the project a name.'); return; }
   await api('/api/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, description, url, revenue: parseFloat(revenue) || 0, status }) });
+    body: JSON.stringify({
+      name,
+      folder: $('np-folder').value.trim(),
+      domain: $('np-domain').value.trim(),
+    }) });
+  $('project-form').classList.add('hidden');
   loadProjects();
 }
-function openProfileEditor() {
-  $('profile-text').value = profileText;
-  $('profile-editor').classList.remove('hidden');
-  $('profile-text').focus();
+
+// ---------------- folder picker ----------------
+let pickerPath = null;
+async function openPicker(startPath) {
+  $('picker').classList.remove('hidden');
+  await loadPicker(startPath || null);
 }
-async function saveProfile() {
-  const text = $('profile-text').value.trim();
-  await api('/api/profile', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ profile: text }) });
-  $('profile-editor').classList.add('hidden');
-  showToast('Saved — I know your background now.');
-  loadProjects();
+async function loadPicker(path) {
+  const url = path ? `/api/browse?path=${encodeURIComponent(path)}` : '/api/browse';
+  const d = await api(url).then((r) => r.json()).catch(() => null);
+  const list = $('pk-list');
+  if (!d || d.error) { list.innerHTML = `<div class="empty">${esc(d?.error || 'Cannot read that folder.')}</div>`; return; }
+  pickerPath = d.path;
+  $('pk-path').textContent = d.path;
+  $('pk-up').disabled = !d.parent;
+  $('pk-up').dataset.parent = d.parent || '';
+  list.innerHTML = '';
+  if (!d.dirs.length) { list.innerHTML = '<div class="empty">No sub-folders here — you can still use this folder.</div>'; return; }
+  for (const dir of d.dirs) {
+    const el = document.createElement('div');
+    el.className = 'pk-item';
+    el.textContent = dir.name;
+    el.addEventListener('click', () => loadPicker(dir.path));
+    list.appendChild(el);
+  }
 }
-async function analyzeProjectsFlow() {
-  const out = $('projects-analysis');
-  out.classList.remove('hidden'); out.textContent = 'Analyzing on the CPU… (this runs on your i9, give it a moment)';
-  const btn = $('analyze-projects'); btn.disabled = true;
+async function showStats(id, box, btn) {
+  box.classList.remove('hidden');
+  box.textContent = 'Reading this app’s database…';
+  btn.disabled = true;
   try {
-    const { analysis } = await api('/api/projects/analyze', { method: 'POST' }).then((r) => r.json());
-    out.textContent = analysis || 'No analysis.';
-  } catch (e) { out.textContent = `[error: ${e.message}]`; }
+    const d = await api(`/api/projects/${id}/stats`).then((r) => r.json());
+    if (d.error) { box.textContent = d.error; return; }
+    const money = d.money != null ? usd(d.money) : '—';
+    const users = d.users != null ? d.users : '—';
+    const det = d.detected || {};
+    const note = d.source === 'app'
+      ? `read from ${esc((d.db || '').split(/[\\/]/).pop())}${det.salesTable ? ` · sales: ${esc(det.salesTable)}` : ''}${det.usersTable ? ` · users: ${esc(det.usersTable)}` : ''}`
+      : 'this app has no database of its own — tracked here. Use “Add money” to log sales.';
+    box.innerHTML = `<div class="stat-row"><span>Money made</span><b>${money}</b></div>
+      <div class="stat-row"><span>Users</span><b>${users}</b></div>
+      <div class="stat-note">${note}</div>`;
+  } catch (e) { box.textContent = `[error: ${e.message}]`; }
   finally { btn.disabled = false; }
 }
 
-async function loadPriorities() {
-  const all = await api('/api/decisions').then((r) => r.json()).catch(() => []);
-  const open = all.filter((d) => d.status === 'open'); // server sorts by importance desc
-  const box = $('priorities-list'); box.innerHTML = '';
-  if (!open.length) { box.innerHTML = '<div class="empty">Nothing to prioritize yet. Add an email in “Emails” → “Check an email”.</div>'; return; }
-  for (const d of open) {
-    const el = document.createElement('div'); el.className = 'row-item prio';
-    el.innerHTML = `${impBadge(d.importance) || '<span class="imp imp-low">—</span>'}
-      <div class="p-body"><div class="t">${esc(d.subject || '(no subject)')}</div>
-      <div class="s">${esc(d.sender || '')}${d.needs ? ' · ' + esc(d.needs) : (d.summary ? ' · ' + esc(d.summary) : '')}</div></div>`;
-    box.appendChild(el);
-  }
+// Log money for this project (kept in the assistant's own records).
+async function addProjectMoney(p, box, statsBtn) {
+  const amount = prompt(`How much did "${p.name}" make? ($)`, '');
+  if (amount === null || amount.trim() === '') return;
+  const buyer = prompt('Buyer email (optional):', '') || '';
+  await api('/api/revenue', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ amount: parseFloat(amount) || 0, source: p.name, note: buyer }) });
+  showToast('Added — it is in your money graphs too.');
+  showStats(p.id, box, statsBtn);
+}
+
+// Open a fresh chat focused on this project.
+function chatAboutProject(p) {
+  newChat();
+  cInput.value = `About my project "${p.name}"${p.folder ? ` (folder: ${p.folder})` : ''}: `;
+  autoGrow();
+  cInput.focus();
 }
 async function loadSources() {
   // YouTube URL
@@ -428,19 +676,26 @@ function wire() {
 
   // sidebar view navigation (NO chat injection)
   document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
-  $('btn-new').addEventListener('click', async () => { await api('/api/new-chat', { method: 'POST' }); clearAttachments(); resetToWelcome(); renderRecents([]); showView('chat'); });
+  $('btn-new').addEventListener('click', newChat);
+  $('btn-clear').addEventListener('click', clearChat);
 
   // reports actions
   $('add-income').addEventListener('click', addIncome);
+  $('connect-pay').addEventListener('click', toggleConnectPay);
   $('gen-now').addEventListener('click', genNow);
   $('check-email').addEventListener('click', checkEmail);
 
   // projects actions
-  $('add-project').addEventListener('click', addProjectFlow);
-  $('edit-profile').addEventListener('click', openProfileEditor);
-  $('profile-save').addEventListener('click', saveProfile);
-  $('profile-cancel').addEventListener('click', () => $('profile-editor').classList.add('hidden'));
-  $('analyze-projects').addEventListener('click', analyzeProjectsFlow);
+  $('add-project').addEventListener('click', openProjectForm);
+  $('np-save').addEventListener('click', saveProject);
+  $('np-cancel').addEventListener('click', () => $('project-form').classList.add('hidden'));
+  $('np-browse').addEventListener('click', () => openPicker($('np-folder').value.trim() || null));
+  $('pk-up').addEventListener('click', (e) => { const up = e.currentTarget.dataset.parent; if (up) loadPicker(up); });
+  $('pk-cancel').addEventListener('click', () => $('picker').classList.add('hidden'));
+  $('pk-use').addEventListener('click', () => {
+    if (pickerPath) { $('np-folder').value = pickerPath; if (!$('np-name').value.trim()) $('np-name').value = pickerPath.split(/[\\/]/).pop(); }
+    $('picker').classList.add('hidden');
+  });
 
   // welcome quick chips
   document.querySelectorAll('.q').forEach((q) => q.addEventListener('click', () => {

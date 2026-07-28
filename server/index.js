@@ -1,5 +1,6 @@
 import express from 'express';
 import { randomBytes } from 'node:crypto';
+import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -7,14 +8,19 @@ import { config } from './config.js';
 import { db, getSetting, setSetting } from './db.js';
 import { hashPassword, verifyPassword, newToken } from './security.js';
 import { chat } from './assistant.js';
+import { createConversation, listConversations, getMessages, deleteConversation } from './conversations.js';
 import { listConnectors } from './connectors/index.js';
 import { listApprovals, resolveApproval, createApproval } from './approval.js';
 import { triageEmail, listDecisions, resolveDecision } from './email.js';
 import { dailyReview } from './review.js';
 import { reportData, generateDailyReport } from './reports.js';
-import { listProjects, addProject, deleteProject, getProfile, setProfile, analyzeProjects } from './projects.js';
+import { listProjects, addProject, deleteProject, getProfile, setProfile, analyzeProjects, getProjectCommits, getProjectNeeds, getProjectStats } from './projects.js';
 import { saveYouTubeUrl, getYouTubeUrl, analyzeYouTube } from './connectors/youtube.js';
 import { ollamaUp, ollamaModels } from './ollama.js';
+import {
+  deviceGate, parseCookies, clientIp, isLoopback,
+  listDevices, approveDevice, revokeDevice, renameDevice, forgetDevice, deviceStats,
+} from './devices.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const webDir = join(__dirname, '..', 'web');
@@ -36,17 +42,15 @@ app.use((req, res, next) => {
   next();
 });
 
+// ---- DEVICE GATE ----
+// Everything under /api is refused unless the request comes from this PC or from
+// a device you approved. Static files (the empty shell UI) stay open so an
+// unapproved device can render the "waiting for approval" screen — no business
+// data is in them. See server/devices.js for the full model.
+app.use('/api', deviceGate);
+
 // ---- Sessions (in-memory; a restart just means you log in again) ----
 const sessions = new Map(); // sid -> lastSeenMs
-
-function parseCookies(req) {
-  const out = {};
-  for (const part of (req.headers.cookie || '').split(';')) {
-    const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
-  }
-  return out;
-}
 
 function currentSid(req) {
   const sid = parseCookies(req).sid;
@@ -91,7 +95,41 @@ app.get('/api/status', (req, res) => {
     authed: !config.requirePin || Boolean(currentSid(req)),
     requirePin: config.requirePin,
     model: config.ollamaModel,
+    thisPc: isLoopback(clientIp(req)),
+    devices: deviceStats(),
   });
+});
+
+// ---- Devices (the lock) ----
+// Managing devices is deliberately PC-ONLY: approving a new device must require
+// physically being at your computer. A paired phone can use the assistant but can
+// never let another device in.
+function requireLocal(req, res, next) {
+  if (isLoopback(clientIp(req))) return next();
+  return res.status(403).json({ error: 'Device approval can only be done from your PC.' });
+}
+
+app.get('/api/devices', requireLocal, (req, res) => res.json(listDevices()));
+
+app.post('/api/devices/:id/approve', requireLocal, (req, res) => {
+  const d = approveDevice(Number(req.params.id));
+  if (!d) return res.status(404).json({ error: 'No such device.' });
+  res.json({ ok: true });
+});
+
+app.post('/api/devices/:id/revoke', requireLocal, (req, res) => {
+  revokeDevice(Number(req.params.id));
+  res.json({ ok: true });
+});
+
+app.post('/api/devices/:id/forget', requireLocal, (req, res) => {
+  forgetDevice(Number(req.params.id));
+  res.json({ ok: true });
+});
+
+app.post('/api/devices/:id/rename', requireLocal, (req, res) => {
+  renameDevice(Number(req.params.id), req.body?.name);
+  res.json({ ok: true });
 });
 
 app.post('/api/setup', (req, res) => {
@@ -132,12 +170,18 @@ app.post('/api/logout', requireAuth, (req, res) => {
 });
 
 // ---- App routes (all require auth) ----
+// ---- Conversations (separate chat threads) ----
+app.get('/api/conversations', requireAuth, (req, res) => res.json(listConversations()));
+app.post('/api/conversations/:id/delete', requireAuth, (req, res) => {
+  deleteConversation(req.params.id);
+  res.json({ ok: true });
+});
+
+// Messages of one conversation.
 app.get('/api/messages', requireAuth, (req, res) => {
-  const rows = db
-    .prepare('SELECT role, content, created_at FROM messages ORDER BY id DESC LIMIT 100')
-    .all()
-    .reverse();
-  res.json(rows);
+  const conv = Number(req.query.conversation);
+  if (!conv) return res.json([]);
+  res.json(getMessages(conv));
 });
 
 app.post('/api/chat', requireAuth, async (req, res) => {
@@ -146,10 +190,15 @@ app.post('/api/chat', requireAuth, async (req, res) => {
   const model = req.body?.model ? String(req.body.model) : undefined;
   if (!message && !images.length) return res.status(400).json({ error: 'Empty message.' });
 
+  // Use the given thread, or open a new one. Tell the client which via a header.
+  let conversationId = Number(req.body?.conversation) || null;
+  if (!conversationId) conversationId = createConversation();
+
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('X-Conversation-Id', String(conversationId));
   try {
-    await chat(message, { onToken: (t) => res.write(t), images, model });
+    await chat(message, { onToken: (t) => res.write(t), images, model, conversationId });
     res.end();
   } catch (e) {
     res.write(`\n[error talking to local AI: ${e.message}]`);
@@ -166,10 +215,20 @@ app.get('/api/models', requireAuth, async (req, res) => {
   });
 });
 
-// Start a fresh conversation (clears chat history).
-app.post('/api/new-chat', requireAuth, (req, res) => {
-  db.prepare('DELETE FROM messages').run();
-  res.json({ ok: true });
+// Browse folders on this PC so you can pick a project folder instead of typing it.
+app.get('/api/browse', requireAuth, (req, res) => {
+  const start = process.env.USERPROFILE || process.env.HOME || 'C:/';
+  const target = req.query.path ? String(req.query.path) : start;
+  try {
+    const dirs = readdirSync(target, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules')
+      .map((e) => ({ name: e.name, path: join(target, e.name) }))
+      .slice(0, 400);
+    const up = dirname(target);
+    res.json({ path: target, parent: up !== target ? up : null, dirs });
+  } catch (e) {
+    res.status(400).json({ error: `Cannot open that folder: ${e.message}` });
+  }
 });
 
 app.get('/api/connectors', requireAuth, (req, res) => res.json(listConnectors()));
@@ -186,6 +245,18 @@ app.post('/api/profile', requireAuth, (req, res) => { setProfile(req.body?.profi
 app.post('/api/projects/analyze', requireAuth, async (req, res) => {
   try { res.json({ analysis: await analyzeProjects() }); }
   catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.get('/api/projects/:id/commits', requireAuth, async (req, res) => {
+  try { res.json({ commits: await getProjectCommits(req.params.id) }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.get('/api/projects/:id/needs', requireAuth, async (req, res) => {
+  try { res.json({ needs: await getProjectNeeds(req.params.id) }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.get('/api/projects/:id/stats', requireAuth, (req, res) => {
+  try { res.json(getProjectStats(req.params.id)); }
+  catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 // ---- Email assistant (read + suggest options; never sends on its own) ----
@@ -313,7 +384,11 @@ app.listen(config.port, config.host, async () => {
   console.log(`  │  URL:      http://${shown}:${config.port}`);
   console.log(`  │  Local AI: ${up ? 'connected ✓' : 'NOT running ✗ (run: ollama serve)'}  model=${config.ollamaModel}`);
   console.log(`  │  Binding:  ${config.host}  ${config.localhostOnly ? '(this PC only)' : '(reachable on your home WiFi)'}`);
-  console.log(`  │  Lock:     ${config.requirePin ? 'PIN required' : 'no PIN (safe — PC-only access)'}`);
+  const d = deviceStats();
+  console.log(`  │  Lock:     device pairing — ${d.trusted} trusted${d.pending ? `, ${d.pending} waiting for approval` : ''}${config.requirePin ? ' + PIN' : ''}`);
+  if (!config.localhostOnly) {
+    console.log('  │  Note:     open to your network — only approved devices get in.');
+  }
   console.log('  │  Report:   manual only (click "Generate report now")');
   console.log('  └──────────────────────────────────────────────────────────\n');
 });

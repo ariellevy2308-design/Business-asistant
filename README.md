@@ -40,10 +40,28 @@ First run auto-creates a `.env` with a strong `APP_SECRET`. To change the model 
 port, copy `.env.example` to `.env` and edit.
 
 ### Use it from your phone (same home WiFi)
-1. In `.env` set `HOST=0.0.0.0`.
+1. In `.env` set `HOST=0.0.0.0` and restart.
 2. Find your PC's local IP (`ipconfig` → IPv4, e.g. `192.168.1.20`).
 3. On your phone's browser (same WiFi) go to `http://192.168.1.20:5060`.
-4. Log in with your PIN. (Add it to your phone home screen for an app-like feel.)
+4. The phone shows a 6-letter code and waits. On your PC open **Security**, check the
+   code matches, and click **Approve**. That's it — the phone is remembered and you
+   never type anything again. (Add it to your phone home screen for an app-like feel.)
+
+## Use it from anywhere (outside the house)
+Install [Tailscale](https://tailscale.com) on both the PC and the phone and sign into the
+same account. They join a private encrypted network, so your phone reaches your PC on
+mobile data with **nothing exposed to the public internet**. Then use the PC's Tailscale
+address (`100.x.y.z:5060`) and approve the device as above.
+
+- Do **not** enable Tailscale *Funnel* — that publishes your machine to the internet.
+- The PC must be awake for the phone to reach it.
+- Turn on 2FA for the Tailscale account; it is now a key to your devices.
+
+### What the model check can't do
+A browser reports `iPhone` or `Windows` — **never** the model. There is no way to check
+"is this an iPhone 15 Pro Max / Acer Nitro V15," and the text can be faked in seconds.
+`DEVICE_FILTER=true` adds that filter anyway as a nuisance blocker, but the real lock is
+the approved-device secret. Don't rely on the filter.
 
 ---
 
@@ -55,7 +73,8 @@ what protects you:
 | Layer | What it does |
 |-------|--------------|
 | **Local-only binding** | Defaults to `127.0.0.1` (this PC only). Even in WiFi mode it stays on your home network — **never expose it to the internet / don't port-forward it.** |
-| **PIN/password** | Required to open the assistant. Hashed with scrypt + salt; wrong-guess lockout after several tries. |
+| **Device lock (no password)** | A device gets in only if it holds a 256-bit secret this app gave it — and it only gets that secret after **you approve it from the PC**. Unknown device = refused. Nothing to type, guess, phish or reuse. Approving new devices is PC-only, so a paired phone can never let anything else in. |
+| **Instant revoke** | Phone stolen? One click on the PC and its secret is dead. |
 | **Encrypted secrets** | Your future YouTube/email tokens are AES-256-GCM encrypted at rest with a key only on your PC. |
 | **Only your AI** | The brain is your local Ollama model. No outside AI ever sees your data. |
 | **Read-only + approval gate** | The app can't act on its own. Any action needs your explicit Approve. |
@@ -77,6 +96,7 @@ what protects you:
 server/
   index.js            Express server, auth, routes, security headers
   config.js           Config + auto-generated APP_SECRET
+  devices.js          The device lock — pairing, approval, revoke, the gate
   security.js         scrypt hashing + AES-256-GCM encryption
   db.js               node:sqlite storage
   ollama.js           local AI client (streaming)

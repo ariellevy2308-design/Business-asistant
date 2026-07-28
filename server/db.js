@@ -12,11 +12,20 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT
 );
 
-CREATE TABLE IF NOT EXISTS messages (
+-- Each separate chat thread. Messages belong to one of these.
+CREATE TABLE IF NOT EXISTS conversations (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  role       TEXT    NOT NULL,          -- 'user' | 'assistant'
-  content    TEXT    NOT NULL,
-  created_at INTEGER NOT NULL
+  title      TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id INTEGER,
+  role            TEXT    NOT NULL,     -- 'user' | 'assistant'
+  content         TEXT    NOT NULL,
+  created_at      INTEGER NOT NULL
 );
 
 -- Anything the assistant wants to DO in the real world lands here as 'pending'.
@@ -78,6 +87,24 @@ CREATE TABLE IF NOT EXISTS daily_reports (
   created_at INTEGER
 );
 
+-- Devices allowed to open this assistant. There is no password: a device gets in
+-- only if it holds a secret this app gave it, and it only gets that secret after
+-- YOU approve it from the PC. Unknown device = blocked, every time.
+-- token_hash is a SHA-256 of the secret, so the raw secret exists only on the device.
+CREATE TABLE IF NOT EXISTS devices (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  name        TEXT,                                  -- friendly label you can rename
+  token_hash  TEXT    NOT NULL UNIQUE,
+  status      TEXT    NOT NULL DEFAULT 'pending',    -- pending | trusted | revoked
+  kind        TEXT,                                  -- best guess: iPhone / Windows PC / ...
+  user_agent  TEXT,
+  ip          TEXT,
+  pair_code   TEXT,                                  -- shown on the new device while it waits
+  created_at  INTEGER NOT NULL,
+  approved_at INTEGER,
+  last_seen   INTEGER
+);
+
 -- Email decisions. The assistant reads an email, works out what it needs, and
 -- offers reply OPTIONS. You pick one (or write your own). Choosing a reply that
 -- sends becomes a pending approval — nothing is ever sent without you.
@@ -101,6 +128,23 @@ CREATE TABLE IF NOT EXISTS decisions (
 // Add newer columns to older databases (no-op if they already exist).
 try { db.exec('ALTER TABLE decisions ADD COLUMN importance INTEGER'); } catch { /* already there */ }
 try { db.exec('ALTER TABLE projects ADD COLUMN github TEXT'); } catch { /* already there */ }
+try { db.exec('ALTER TABLE projects ADD COLUMN folder TEXT'); } catch { /* already there */ }
+try { db.exec('ALTER TABLE projects ADD COLUMN db_file TEXT'); } catch { /* already there */ }
+try { db.exec('ALTER TABLE projects ADD COLUMN sales_table TEXT'); } catch { /* already there */ }
+try { db.exec('ALTER TABLE projects ADD COLUMN amount_col TEXT'); } catch { /* already there */ }
+try { db.exec('ALTER TABLE projects ADD COLUMN users_table TEXT'); } catch { /* already there */ }
+try { db.exec('ALTER TABLE messages ADD COLUMN conversation_id INTEGER'); } catch { /* already there */ }
+try { db.exec('ALTER TABLE projects ADD COLUMN domain TEXT'); } catch { /* already there */ }
+
+// Move any pre-existing messages into one conversation so nothing is lost.
+{
+  const orphans = db.prepare('SELECT COUNT(*) AS n FROM messages WHERE conversation_id IS NULL').get();
+  if (orphans.n > 0) {
+    const info = db.prepare('INSERT INTO conversations (title, created_at, updated_at) VALUES (?, ?, ?)')
+      .run('Earlier chat', Date.now(), Date.now());
+    db.prepare('UPDATE messages SET conversation_id = ? WHERE conversation_id IS NULL').run(info.lastInsertRowid);
+  }
+}
 
 export function getSetting(key) {
   return db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;

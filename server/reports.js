@@ -99,17 +99,17 @@ export async function generateDailyReport(day = israelDay()) {
   try {
     const messages = [
       { role: 'system', content: 'You are a business assistant. Write a SHORT daily money note (3-4 lines max): what came in today, this week, this month, a 1-10 day score with one reason, and one action for tomorrow. If all zero, say data isn\'t flowing yet and what to do. No emojis. No fluff.' },
-      { role: 'user', content: `Today: ${t.day}\nLast 7 days: ${t.week}\nLast 30 days: ${t.month}\n(currency: ILS shekel)` },
+      { role: 'user', content: `Today: $${t.day}\nLast 7 days: $${t.week}\nLast 30 days: $${t.month}\n(currency: USD dollars)` },
     ];
     summary = await ollamaChat(messages, { model: config.ollamaTaskModel, numGpu: config.ollamaTaskNumGpu });
   } catch {
-    summary = `Today ${t.day} · week ${t.week} · month ${t.month} (shekel).`;
+    summary = `Today $${t.day} · week $${t.week} · month $${t.month}.`;
   }
   db.prepare(
     `INSERT INTO daily_reports (day, summary, totals, created_at) VALUES (?, ?, ?, ?)
      ON CONFLICT(day) DO UPDATE SET summary=excluded.summary, totals=excluded.totals, created_at=excluded.created_at`
   ).run(day, summary, JSON.stringify(t), Date.now());
-  notify('Daily money report ready', `Today ${t.day} · this week ${t.week} · this month ${t.month} (shekel)`);
+  notify('Daily money report ready', `Today $${t.day} · this week $${t.week} · this month $${t.month}`);
   return { day, summary, totals: t };
 }
 

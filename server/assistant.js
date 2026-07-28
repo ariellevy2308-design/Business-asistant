@@ -3,6 +3,7 @@ import { ollamaChat } from './ollama.js';
 import { listConnectors } from './connectors/index.js';
 import { createApproval } from './approval.js';
 import { getProfile, listProjects } from './projects.js';
+import { touchConversation } from './conversations.js';
 
 const SYSTEM_PROMPT = `You are Ariel's private assistant, running locally on his own PC. Behave like a normal, friendly assistant — natural and relaxed.
 
@@ -53,15 +54,17 @@ function cleanImages(images) {
 // Handle one chat turn. Persists messages, streams the reply, and if the model
 // requested an action, records it in the approval gate (it does NOT run).
 // `images` are base64 photos attached to this message (for the vision model).
-export async function chat(userText, { onToken, images, model } = {}) {
+export async function chat(userText, { onToken, images, model, conversationId } = {}) {
   const imgs = cleanImages(images);
   const stored = imgs.length ? `${userText || ''} [${imgs.length} photo attached]`.trim() : userText;
-  db.prepare('INSERT INTO messages (role, content, created_at) VALUES (?, ?, ?)')
-    .run('user', stored, Date.now());
+  db.prepare('INSERT INTO messages (conversation_id, role, content, created_at) VALUES (?, ?, ?, ?)')
+    .run(conversationId, 'user', stored, Date.now());
+  touchConversation(conversationId, stored);
 
+  // Only this thread's history — separate chats stay separate.
   const history = db
-    .prepare('SELECT role, content FROM messages ORDER BY id DESC LIMIT 20')
-    .all()
+    .prepare('SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 20')
+    .all(conversationId)
     .reverse();
 
   const messages = [
@@ -81,8 +84,8 @@ export async function chat(userText, { onToken, images, model } = {}) {
 
   const reply = await ollamaChat(messages, { onToken, model });
 
-  db.prepare('INSERT INTO messages (role, content, created_at) VALUES (?, ?, ?)')
-    .run('assistant', reply, Date.now());
+  db.prepare('INSERT INTO messages (conversation_id, role, content, created_at) VALUES (?, ?, ?, ?)')
+    .run(conversationId, 'assistant', reply, Date.now());
 
   // Did the assistant request an action? Record it as pending (never auto-run).
   const match = reply.match(/<<ACTION:\s*([^|]+)\|\s*([^>]+)>>/);

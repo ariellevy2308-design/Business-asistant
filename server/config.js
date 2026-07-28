@@ -50,8 +50,14 @@ export const config = {
 const LOCAL_HOSTS = ['127.0.0.1', 'localhost', '::1'];
 config.localhostOnly = LOCAL_HOSTS.includes(config.host);
 
-// PIN policy: no PIN when it's PC-only (only someone on your computer can reach it).
-// SAFETY: the moment it's exposed to your network/phone (HOST=0.0.0.0 or a LAN IP),
-// a PIN is FORCED, so no one on your WiFi can open it without your PIN.
-// You can also force a PIN on localhost by setting REQUIRE_PIN=true.
-config.requirePin = !config.localhostOnly || process.env.REQUIRE_PIN === 'true';
+// PIN is now OPTIONAL. The lock is the DEVICE GATE (server/devices.js): a device
+// gets in only if it holds a secret you personally approved from this PC — no
+// password to type, guess or phish. When the app is opened to your network
+// (HOST=0.0.0.0, for your phone), the gate is what stops everyone else on the
+// WiFi. Set REQUIRE_PIN=true if you also want a PIN on top.
+config.requirePin = process.env.REQUIRE_PIN === 'true';
+
+// Extra (cosmetic) filter: only let iPhones and Windows PCs even knock.
+// Honest warning — a browser reports "iPhone"/"Windows", never the model, and
+// that text can be faked in seconds. This is a nuisance filter, not a lock.
+config.deviceFilter = process.env.DEVICE_FILTER === 'true';

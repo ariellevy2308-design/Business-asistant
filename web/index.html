@@ -4,7 +4,16 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#2b2a27" />
   <title>Assistant</title>
+  <!-- installable app (Add to Home Screen on iPhone, Install on Windows) -->
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/icons/icon-180.png" />
+  <link rel="icon" href="/icons/icon-192.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Assistant" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -186,16 +195,38 @@
             <p class="src-note">The assistant runs on this machine, so it cannot be anyone else without physically sitting here. Keep a Windows password and BitLocker on — that is the real foundation.</p>
           </div>
 
+          <div class="card sec-card">
+            <div class="sec-row">
+              <span class="sec-k">Add a device</span>
+              <button class="btn solid" id="pair-qr-btn">Show QR code</button>
+            </div>
+            <p class="src-note">Scan it with your phone's camera. The phone is trusted instantly — nothing to type. The invite is single-use and dies after 5 minutes.</p>
+            <div class="qr-addr">
+              <input id="pair-addr" class="src-input" placeholder="Address the phone should use — leave blank to auto-detect" />
+              <span id="pair-addr-hint" class="qr-hint"></span>
+            </div>
+            <div id="pair-qr-box" class="qr-box hidden">
+              <img id="pair-qr-img" alt="Pairing QR code" />
+              <div class="qr-side">
+                <div id="pair-qr-where" class="qr-where"></div>
+                <div id="pair-qr-url" class="qr-url"></div>
+                <div id="pair-qr-timer" class="qr-timer"></div>
+                <p class="qr-warn">Only ever show this on your own screen. Anyone who photographs it can pair — never put it on a website.</p>
+                <button class="btn ghost" id="pair-qr-cancel">Cancel invite</button>
+              </div>
+            </div>
+            <div id="pair-qr-err" class="qr-err hidden"></div>
+          </div>
+
           <h3 class="sec-h">Devices</h3>
           <div id="devices-list" class="stack"></div>
 
           <div class="card sec-card">
-            <div class="sec-row"><span class="sec-k">Adding your phone</span></div>
+            <div class="sec-row"><span class="sec-k">Install it as an app</span></div>
             <p class="src-note">
-              Set <code>HOST=0.0.0.0</code> in <code>.env</code> and restart, then open the app on your phone.
-              It will show a 6-letter code and appear above as “waiting”. Check the code matches, click Approve, and your
-              phone is remembered — nothing to type, ever again. To use it away from home, install Tailscale on both
-              devices. Never port-forward this app to the internet.
+              <b>iPhone:</b> open it in Safari → Share → Add to Home Screen. It gets an icon and runs full screen, no browser bar.<br />
+              <b>Windows:</b> open it in Edge or Chrome → the install icon in the address bar → Install. It gets its own window and a taskbar icon.<br />
+              <b>Away from home:</b> install Tailscale on both devices. Never port-forward this app to the internet.
             </p>
           </div>
         </div>

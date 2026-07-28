@@ -304,6 +304,18 @@ button { font-family: inherit; }
 .btn.ghost.danger { color: var(--err); }
 .btn.ghost.danger:hover { background: #3a2b27; }
 
+/* QR pairing */
+.qr-addr { margin-top: 12px; }
+.qr-hint { display: block; font-family: var(--mono); font-size: 11.5px; color: var(--faint); margin-top: 6px; }
+.qr-box { display: flex; gap: 20px; align-items: flex-start; margin-top: 16px; flex-wrap: wrap; }
+.qr-box img { width: 190px; height: 190px; border-radius: 10px; border: 1px solid var(--line2); flex: none; }
+.qr-side { flex: 1; min-width: 200px; }
+.qr-where { font-size: 13px; color: var(--ok); font-weight: 560; }
+.qr-url { font-family: var(--mono); font-size: 12.5px; color: var(--muted); margin-top: 4px; word-break: break-all; }
+.qr-timer { font-family: var(--mono); font-size: 12.5px; color: var(--accent-soft); margin-top: 10px; }
+.qr-warn { font-size: 12px; color: var(--faint); line-height: 1.55; margin: 12px 0 14px; }
+.qr-err { margin-top: 14px; font-size: 13.5px; color: var(--warn); line-height: 1.6; }
+
 /* full-screen lock on an unapproved device */
 .pairing { position: fixed; inset: 0; z-index: 100; background: var(--bg);
   display: flex; align-items: center; justify-content: center; padding: 24px; }

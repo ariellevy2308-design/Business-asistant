@@ -213,6 +213,50 @@ export function deviceGate(req, res, next) {
   return res.status(403).json({ locked: true, pairing: true, code: made.code, error: 'New device. Approve it on your PC to continue.' });
 }
 
+// ---- QR pairing ------------------------------------------------------------
+// Instead of typing anything, your PC shows a QR code and the phone scans it.
+// The QR carries a ONE-TIME invite that is single-use and expires in 5 minutes.
+// Scanning it trusts that phone immediately — no code to compare, no login.
+//
+// Why the invite is safe to put on screen but NOT on a website: it IS the key.
+// Anyone who can read it can pair. On your monitor, only you can see it. Published
+// on a public page, anyone could. So invites are only ever issued to this PC.
+
+const INVITE_TTL_MS = 5 * 60 * 1000;
+let invite = null; // { hash, expires } — one live invite at a time
+
+export function createInvite() {
+  const raw = randomBytes(24).toString('base64url');
+  invite = { hash: sha256(raw), expires: Date.now() + INVITE_TTL_MS };
+  return { raw, expiresIn: Math.floor(INVITE_TTL_MS / 1000) };
+}
+
+export function clearInvite() {
+  invite = null;
+}
+
+// Redeem an invite: burns it and returns a trusted device secret. Single use —
+// a second scan of the same QR gets nothing.
+export function redeemInvite(raw, ip, ua) {
+  if (!invite) return null;
+  if (Date.now() > invite.expires) { invite = null; return null; }
+  if (sha256(String(raw || '')) !== invite.hash) return null;
+
+  invite = null; // burn it, whatever happens next
+
+  const secret = randomBytes(TOKEN_BYTES).toString('hex');
+  const kind = guessKind(ua);
+  db.prepare(
+    `INSERT INTO devices (name, token_hash, status, kind, user_agent, ip, created_at, approved_at, last_seen)
+     VALUES (?, ?, 'trusted', ?, ?, ?, ?, ?, ?)`
+  ).run(kind, sha256(secret), kind, String(ua || '').slice(0, 300), ip, Date.now(), Date.now(), Date.now());
+
+  notify('Device paired', `A ${kind} was paired by QR from ${ip}.`);
+  return secret;
+}
+
+export { setDeviceCookie };
+
 // Summary for the UI / boot banner.
 export function deviceStats() {
   const row = db.prepare(

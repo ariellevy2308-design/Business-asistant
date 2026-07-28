@@ -39,13 +39,32 @@ Then open **http://127.0.0.1:5060** and create your PIN.
 First run auto-creates a `.env` with a strong `APP_SECRET`. To change the model or
 port, copy `.env.example` to `.env` and edit.
 
-### Use it from your phone (same home WiFi)
+### Install it as an app
+
+It's a PWA, so it installs on both platforms with no App Store, no developer account
+and no extra code.
+
+- **iPhone** — open it in **Safari** → Share → **Add to Home Screen**. You get an icon
+  and a full-screen app with no browser bar.
+- **Windows** — open it in **Edge** or **Chrome** → the install icon in the address bar
+  → **Install**. It gets its own window and a taskbar icon.
+
+Only the app *shell* is cached on the device. Every number is fetched live from your PC,
+so a lost phone holds no business data.
+
+## Add your phone (scan a QR, no typing)
 1. In `.env` set `HOST=0.0.0.0` and restart.
-2. Find your PC's local IP (`ipconfig` → IPv4, e.g. `192.168.1.20`).
-3. On your phone's browser (same WiFi) go to `http://192.168.1.20:5060`.
-4. The phone shows a 6-letter code and waits. On your PC open **Security**, check the
-   code matches, and click **Approve**. That's it — the phone is remembered and you
-   never type anything again. (Add it to your phone home screen for an app-like feel.)
+2. On the PC open **Security → Add a device → Show QR code**.
+3. Scan it with your phone's camera. Done — the phone is trusted instantly.
+
+The QR holds a **one-time invite** that dies after 5 minutes and cannot be reused.
+
+> **Never publish that QR.** It is the key itself — anyone who photographs it can pair
+> until it expires. Show it on your own screen only; never put it on a website, a shared
+> photo, or a public page. The app only ever generates it for the PC for this reason.
+
+If you'd rather not scan, just open the app on the phone: it shows a 6-letter code and
+appears in **Security** as waiting. Check the code matches, click **Approve**.
 
 ## Use it from anywhere (outside the house)
 Install [Tailscale](https://tailscale.com) on both the PC and the phone and sign into the
@@ -106,6 +125,9 @@ server/
   connectors/
     youtube.js        read-only YouTube slot (connect later)
     gmail.js          read-only email slot (connect later)
-web/                  chat UI (login gate, streaming chat, approvals)
+web/                  the UI (chat, reports, security, pairing lock screen)
+  manifest.webmanifest  makes it installable as an app
+  sw.js                 service worker — caches the shell only, never your data
+  icons/                app icons
 data/                 your local database (git-ignored)
 ```

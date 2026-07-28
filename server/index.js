@@ -17,9 +17,12 @@ import { reportData, generateDailyReport } from './reports.js';
 import { listProjects, addProject, deleteProject, getProfile, setProfile, analyzeProjects, getProjectCommits, getProjectNeeds, getProjectStats } from './projects.js';
 import { saveYouTubeUrl, getYouTubeUrl, analyzeYouTube } from './connectors/youtube.js';
 import { ollamaUp, ollamaModels } from './ollama.js';
+import { networkInterfaces } from 'node:os';
+import QRCode from 'qrcode';
 import {
-  deviceGate, parseCookies, clientIp, isLoopback,
+  deviceGate, parseCookies, clientIp, isLoopback, isPrivateIp,
   listDevices, approveDevice, revokeDevice, renameDevice, forgetDevice, deviceStats,
+  createInvite, clearInvite, redeemInvite, setDeviceCookie,
 } from './devices.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -130,6 +133,73 @@ app.post('/api/devices/:id/forget', requireLocal, (req, res) => {
 app.post('/api/devices/:id/rename', requireLocal, (req, res) => {
   renameDevice(Number(req.params.id), req.body?.name);
   res.json({ ok: true });
+});
+
+// Addresses this PC can be reached on. 100.x = Tailscale (works from anywhere),
+// 192.168/10.x = your home WiFi (works at home, no internet needed).
+function reachableAddresses() {
+  const out = [];
+  for (const [name, addrs] of Object.entries(networkInterfaces())) {
+    for (const a of addrs || []) {
+      if (a.family !== 'IPv4' || a.internal) continue;
+      if (!isPrivateIp(a.address)) continue;
+      const tailscale = /^100\./.test(a.address);
+      out.push({ address: a.address, interface: name, kind: tailscale ? 'Tailscale (anywhere)' : 'Home WiFi (at home)' });
+    }
+  }
+  // Tailscale first — it is the one that works away from home.
+  return out.sort((a, b) => (b.kind.startsWith('Tailscale') ? 1 : 0) - (a.kind.startsWith('Tailscale') ? 1 : 0));
+}
+
+// Show a QR on THIS PC that a phone can scan to pair itself. The QR contains a
+// one-time invite, so it is only ever generated for the PC — never published.
+app.get('/api/devices/pair-qr', requireLocal, async (req, res) => {
+  if (config.localhostOnly) {
+    return res.status(400).json({
+      error: 'The app is locked to this PC (HOST=127.0.0.1). Set HOST=0.0.0.0 in .env and restart, then your phone can reach it.',
+      needsHostChange: true,
+    });
+  }
+  const addresses = reachableAddresses();
+  const asked = String(req.query.address || '').trim();
+  // You can type an address yourself — auto-detection misses some adapters, and
+  // Tailscale names (acer.tail1234.ts.net) never show up as a local interface.
+  // Public IPs are refused: this app must never advertise itself on the internet.
+  if (asked) {
+    const looksIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(asked);
+    const sane = /^[a-z0-9.\-]{1,253}$/i.test(asked);
+    if (!sane || (looksIp && !isPrivateIp(asked))) {
+      return res.status(400).json({ error: 'Use a private address (192.168.x, 10.x, 100.x) or a Tailscale name.' });
+    }
+  }
+  const host = asked || addresses[0]?.address || '';
+  if (!host) return res.status(400).json({ error: 'This PC has no network address to share yet.' });
+
+  const { raw, expiresIn } = createInvite();
+  const url = `http://${host}:${config.port}/pair?t=${raw}`;
+  const qr = await QRCode.toDataURL(url, { margin: 1, width: 320, color: { dark: '#edeae3', light: '#2b2a27' } });
+  res.json({ qr, url, expiresIn, addresses, chosen: host });
+});
+
+app.post('/api/devices/pair-qr/cancel', requireLocal, (req, res) => {
+  clearInvite();
+  res.json({ ok: true });
+});
+
+// The phone lands here after scanning. Outside /api on purpose — an unpaired
+// device must be able to reach it. The invite in the link is what authorises it.
+app.get('/pair', (req, res) => {
+  const ip = clientIp(req);
+  if (!isPrivateIp(ip)) return res.status(403).send('Blocked: not on your network.');
+
+  const secret = redeemInvite(req.query.t, ip, req.headers['user-agent'] || '');
+  if (!secret) {
+    return res
+      .status(410)
+      .send('<meta name="viewport" content="width=device-width,initial-scale=1"><body style="background:#2b2a27;color:#edeae3;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;padding:24px"><div><h2 style="font-weight:500">This invite is used or expired</h2><p style="color:#a8a29a">Show a fresh QR on your PC: Security → Add a device.</p></div></body>');
+  }
+  setDeviceCookie(res, secret);
+  res.redirect('/');
 });
 
 app.post('/api/setup', (req, res) => {

@@ -42,6 +42,8 @@ async function boot() {
     if (pw) await api('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw }) });
   }
   if (s.devices?.pending) updatePendingDot(s.devices.pending);
+  // makes it installable as a real app on iPhone and Windows
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   setupCharts();
   wire();
   placeComposer('home');
@@ -192,6 +194,48 @@ async function loadDevices() {
     if (name) await devAction(b.dataset.rename, 'rename', { name });
   }));
   updatePendingDot(devices.filter((d) => d.status === 'pending').length);
+}
+
+// ---------------- QR pairing ----------------
+let qrTimer = null;
+
+async function showPairQr() {
+  const box = $('pair-qr-box'); const err = $('pair-qr-err');
+  err.classList.add('hidden');
+  const addr = $('pair-addr').value.trim();
+  const res = await api('/api/devices/pair-qr' + (addr ? `?address=${encodeURIComponent(addr)}` : ''));
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    err.textContent = data.error || 'Could not create an invite.';
+    err.classList.remove('hidden');
+    box.classList.add('hidden');
+    return;
+  }
+  $('pair-qr-img').src = data.qr;
+  $('pair-qr-url').textContent = data.url.replace(/\?t=.*/, '');
+  const where = data.addresses?.find((a) => a.address === data.chosen);
+  $('pair-qr-where').textContent = where ? where.kind : 'Custom address';
+  $('pair-addr-hint').textContent = data.addresses?.length
+    ? `Detected: ${data.addresses.map((a) => a.address).join(', ')}`
+    : 'No address detected — type your PC\'s IP or Tailscale name.';
+  box.classList.remove('hidden');
+
+  clearInterval(qrTimer);
+  let left = data.expiresIn;
+  const tick = () => {
+    const m = Math.floor(left / 60); const s = String(left % 60).padStart(2, '0');
+    $('pair-qr-timer').textContent = left > 0 ? `Expires in ${m}:${s}` : 'Expired — show a new one.';
+    if (left-- <= 0) { clearInterval(qrTimer); box.classList.add('hidden'); loadDevices(); }
+  };
+  tick();
+  qrTimer = setInterval(tick, 1000);
+}
+
+async function cancelPairQr() {
+  clearInterval(qrTimer);
+  await api('/api/devices/pair-qr/cancel', { method: 'POST' });
+  $('pair-qr-box').classList.add('hidden');
+  loadDevices();
 }
 
 async function devAction(id, action, body) {
@@ -668,6 +712,10 @@ function wire() {
   cInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); composer.requestSubmit(); } });
   cPick.addEventListener('click', () => cFile.click());
   cFile.addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
+
+  // device pairing
+  $('pair-qr-btn').addEventListener('click', showPairQr);
+  $('pair-qr-cancel').addEventListener('click', cancelPairQr);
 
   // model dropdown
   mBtn.addEventListener('click', (e) => { e.stopPropagation(); mMenu.classList.toggle('hidden'); });
